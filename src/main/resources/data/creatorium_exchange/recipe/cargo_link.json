@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [ " E ", "BCB", " A " ],
+  "key": {
+    "E": { "item": "minecraft:ender_pearl" },
+    "B": { "item": "create:brass_ingot" },
+    "C": { "item": "minecraft:chest" },
+    "A": { "item": "create:andesite_casing" }
+  },
+  "result": { "id": "creatorium_exchange:cargo_link", "count": 1 }
+}

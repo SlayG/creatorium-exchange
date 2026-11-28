@@ -1,0 +1,4 @@
+{
+  "parent": "create:block/package_frogport/block",
+  "render_type": "minecraft:cutout"
+}

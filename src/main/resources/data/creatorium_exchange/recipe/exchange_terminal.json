@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [ "GGG", "GCG", "OOO" ],
+  "key": {
+    "G": { "item": "minecraft:glass" },
+    "C": { "item": "create:brass_casing" },
+    "O": { "item": "minecraft:obsidian" }
+  },
+  "result": { "id": "creatorium_exchange:exchange_terminal", "count": 1 }
+}

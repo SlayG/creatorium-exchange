@@ -1,0 +1,4 @@
+{
+  "parent": "create:block/package_frogport/item",
+  "textures": { "1": "creatorium_exchange:block/gold_frog" }
+}

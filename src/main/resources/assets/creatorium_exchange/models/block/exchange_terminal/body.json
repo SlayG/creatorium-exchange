@@ -1,0 +1,5 @@
+{
+  "parent": "create:block/package_frogport/body",
+  "render_type": "minecraft:cutout",
+  "textures": { "1": "creatorium_exchange:block/gold_frog" }
+}

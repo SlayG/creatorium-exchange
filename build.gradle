@@ -1,0 +1,60 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.78'
+}
+
+version = mod_version
+group = mod_group_id
+base { archivesName = mod_id }
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+    runs {
+        // Dev runs only load NeoForge + this mod. For real testing, copy the built jar
+        // (build/libs) into the server's mods folder; see README.md.
+        client { client() }
+        server { server(); programArgument '--nogui' }
+    }
+    mods {
+        "${mod_id}" { sourceSet(sourceSets.main) }
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+def serverMods = file(project.server_mods_dir)
+
+dependencies {
+    // Compile against the exact jars the server runs.
+    compileOnly fileTree(dir: serverMods, include: [
+        'create-1.21.1-*.jar',
+        'CreateNumismatics-*.jar',
+        'sable-neoforge-*.jar',
+        'diorama-*.jar',
+        'creatorium_claims-*.jar'
+    ])
+    // Creatorium Claims: the newest jar built by the sibling project.
+    def claimsJar = fileTree(dir: '../creatorium-claims/build/libs', include: 'creatorium_claims-*.jar').files.max { it.lastModified() }
+    if (claimsJar != null) compileOnly files(claimsJar)
+    // Sable keeps its public "companion" API in a nested jar; it is extracted into libs/.
+    compileOnly fileTree(dir: 'libs', include: ['*.jar'])
+}
+
+// Create and Sable keep APIs we compile against (Ponder, Flywheel, Sable's companion API) in
+// nested jars; extract them into libs/.
+tasks.register('extractNestedJars', Copy) {
+    def outer = fileTree(dir: serverMods, include: ['sable-neoforge-*.jar', 'create-1.21.1-*.jar'])
+    from({ outer.files.collect { zipTree(it) } }) {
+        include 'META-INF/jarjar/*.jar'
+        eachFile { it.path = it.name }
+        includeEmptyDirs = false
+    }
+    into 'libs'
+}
+tasks.named('compileJava') { dependsOn 'extractNestedJars' }
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
