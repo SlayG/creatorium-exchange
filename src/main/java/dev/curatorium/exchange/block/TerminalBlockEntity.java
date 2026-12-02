@@ -40,6 +40,8 @@ public class TerminalBlockEntity extends BlockEntity {
     private String key;
     private float yaw;
     private int viewers;
+    /** Copy of the terminal's admin mode, synced to clients so they don't try to break it. */
+    private boolean admin;
 
     // Client-side animation state.
     private float openProgress, prevOpenProgress;
@@ -75,6 +77,17 @@ public class TerminalBlockEntity extends BlockEntity {
         if (level == null || level.isClientSide || count == viewers) return;
         viewers = count;
         level.blockEvent(worldPosition, getBlockState().getBlock(), VIEWERS_EVENT, count);
+    }
+
+    public boolean isAdmin() {
+        return admin;
+    }
+
+    /** Server: admin mode changed; tell nearby clients. */
+    public void setAdmin(boolean admin) {
+        if (this.admin == admin) return;
+        this.admin = admin;
+        if (level != null) level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), 3);
     }
 
     /** Server: a purchase or listing went through here; nearby players see a burst of sparkles. */
@@ -160,6 +173,7 @@ public class TerminalBlockEntity extends BlockEntity {
         yaw = tag.getFloat("Yaw");
         if (tag.contains("Viewers")) {
             viewers = tag.getInt("Viewers");
+            admin = tag.getBoolean("Admin");
             // Joining next to a terminal already in use: show it open straight away.
             openProgress = prevOpenProgress = viewers > 0 ? 1 : 0;
         }
@@ -169,6 +183,7 @@ public class TerminalBlockEntity extends BlockEntity {
     public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
         CompoundTag tag = saveCustomOnly(registries);
         tag.putInt("Viewers", viewers);
+        tag.putBoolean("Admin", admin);
         return tag;
     }
 
@@ -188,6 +203,7 @@ public class TerminalBlockEntity extends BlockEntity {
             MarketService service = MarketService.get(sl.getServer());
             service.ensureTerminal(sl, worldPosition, null);
             viewers = service.viewersAt(key());
+            admin = service.isAdmin(key());
         }
     }
 

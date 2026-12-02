@@ -16,8 +16,10 @@ public final class Listing {
     public final long createdAt;
     /** Terminal the items are stored at ({@link TerminalInfo#ANYWHERE} for listings from before v0.2). */
     public final String terminal;
+    /** OP listing at an admin-mode terminal: never runs out, and no items were taken to make it. */
+    public final boolean infinite;
 
-    public Listing(long id, UUID seller, String sellerName, ItemStack item, int remaining, int pricePerItem, long createdAt, String terminal) {
+    public Listing(long id, UUID seller, String sellerName, ItemStack item, int remaining, int pricePerItem, long createdAt, String terminal, boolean infinite) {
         this.id = id;
         this.seller = seller;
         this.sellerName = sellerName;
@@ -26,6 +28,7 @@ public final class Listing {
         this.pricePerItem = pricePerItem;
         this.createdAt = createdAt;
         this.terminal = terminal;
+        this.infinite = infinite;
     }
 
     /** Whether these items can be bought at {@code terminalKey}. */
@@ -43,6 +46,7 @@ public final class Listing {
         t.putInt("Price", pricePerItem);
         t.putLong("Created", createdAt);
         t.putString("Terminal", terminal);
+        if (infinite) t.putBoolean("Infinite", true);
         return t;
     }
 
@@ -50,6 +54,7 @@ public final class Listing {
         ItemStack stack = ItemStack.parseOptional(registries, t.getCompound("Item"));
         if (stack.isEmpty()) return null;
         return new Listing(t.getLong("Id"), t.getUUID("Seller"), t.getString("SellerName"), stack,
-                t.getInt("Remaining"), t.getInt("Price"), t.getLong("Created"), t.getString("Terminal"));
+                t.getInt("Remaining"), t.getInt("Price"), t.getLong("Created"), t.getString("Terminal"),
+                t.getBoolean("Infinite"));
     }
 }

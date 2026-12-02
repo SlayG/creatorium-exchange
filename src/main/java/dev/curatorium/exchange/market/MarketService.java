@@ -4,6 +4,7 @@ import dev.curatorium.exchange.ExchangeConfig;
 import dev.curatorium.exchange.block.AccessPoints;
 import dev.curatorium.exchange.block.CargoLinkBlockEntity;
 import dev.curatorium.exchange.block.TerminalBlockEntity;
+import dev.curatorium.exchange.compat.BankCompat;
 import dev.curatorium.exchange.compat.ClaimsCompat;
 import dev.curatorium.exchange.net.MarketAction;
 import dev.curatorium.exchange.net.MarketSnapshot;
@@ -63,8 +64,9 @@ public final class MarketService {
     }
 
     public static void registerEvents(IEventBus bus) {
-        bus.addListener(ServerStoppedEvent.class, e -> { instance = null; AccessPoints.clear(); });
+        bus.addListener(ServerStoppedEvent.class, e -> { instance = null; AccessPoints.clear(); BankCompat.clear(); });
         bus.addListener(PlayerEvent.PlayerLoggedOutEvent.class, e -> {
+            BankCompat.forget(e.getEntity().getUUID());
             if (instance != null) {
                 instance.access.remove(e.getEntity().getUUID());
                 instance.sessions.remove(e.getEntity().getUUID());
@@ -73,7 +75,10 @@ public final class MarketService {
         });
         // Twice a second, tell players whose access changed (the inventory button shows a tick or a cross).
         bus.addListener(ServerTickEvent.Post.class, e -> {
-            if (e.getServer().getTickCount() % 10 == 0) get(e.getServer()).syncAccess();
+            if (e.getServer().getTickCount() % 10 == 0) {
+                get(e.getServer()).syncAccess();
+                BankCompat.syncBalances(e.getServer());
+            }
         });
         bus.addListener(PlayerEvent.PlayerLoggedInEvent.class, e -> {
             if (e.getEntity() instanceof ServerPlayer sp) get(sp.server).syncTerminalsTo(sp);
@@ -127,6 +132,7 @@ public final class MarketService {
             Listing l = it.next();
             if (!l.terminal.equals(key)) continue;
             it.remove();
+            if (l.infinite) continue; // nothing real was stored
             Stock.addTo(d.collection(l.seller).at(TerminalInfo.ANYWHERE), l.item, l.remaining);
             affected.add(l.seller);
         }
@@ -322,13 +328,13 @@ public final class MarketService {
                 List<MarketSnapshot.Tier> t = hereTiers.get(idx);
                 if (!t.isEmpty() && t.get(t.size() - 1).price() == l.pricePerItem) {
                     MarketSnapshot.Tier last = t.remove(t.size() - 1);
-                    t.add(new MarketSnapshot.Tier(last.price(), last.quantity() + l.remaining));
+                    t.add(new MarketSnapshot.Tier(last.price(), MarketSnapshot.addQty(last.quantity(), shownQty(l))));
                 } else {
-                    t.add(new MarketSnapshot.Tier(l.pricePerItem, l.remaining));
+                    t.add(new MarketSnapshot.Tier(l.pricePerItem, shownQty(l)));
                 }
             } else if (index.containsKey(l.terminal)) {
                 int[] agg = remote.get(idx).computeIfAbsent(l.terminal, k -> new int[]{l.pricePerItem, 0});
-                agg[1] += l.remaining; // sorted by price, so the first seen is the cheapest
+                agg[1] = MarketSnapshot.addQty(agg[1], shownQty(l)); // sorted by price, so the first seen is the cheapest
             }
         }
         List<MarketSnapshot.MarketEntry> market = new ArrayList<>();
@@ -344,7 +350,7 @@ public final class MarketService {
         for (Listing l : d.listings) {
             if (!l.seller.equals(me)) continue;
             int term = index.getOrDefault(l.terminal, MarketSnapshot.LOST_AND_FOUND);
-            mine.add(new MarketSnapshot.MyListing(l.id, l.item, l.remaining, l.pricePerItem, term));
+            mine.add(new MarketSnapshot.MyListing(l.id, l.item, shownQty(l), l.pricePerItem, term));
         }
 
         List<MarketSnapshot.CollectionEntry> collection = new ArrayList<>();
@@ -377,9 +383,24 @@ public final class MarketService {
         boolean manages = level != null && ClaimsCompat.canManageAt(player, level, t.pos);
         String claimOwner = level == null ? null : ClaimsCompat.ownerNameAt(level, t.pos);
         boolean active = claimWideActive(t);
-        boolean canRename = admin || manages || player.getUUID().equals(t.placer);
+        // Admin-mode terminals can only be renamed by OPs; their claim-wide range is free.
+        boolean canRename = admin || (!t.admin && (manages || player.getUUID().equals(t.placer)));
         return new MarketSnapshot.TerminalPanel(canRename, claimOwner == null ? "" : claimOwner, active,
-                claimOwner != null && !active && (manages || admin), ExchangeConfig.CLAIM_WIDE_FEE.get(), access.viaClaim());
+                claimOwner != null && !active && (manages || admin), claimWideFee(t), access.viaClaim(), t.admin, admin);
+    }
+
+    private static long claimWideFee(TerminalInfo t) {
+        return t.admin ? 0 : ExchangeConfig.CLAIM_WIDE_FEE.get();
+    }
+
+    /** Whether the terminal at this key is in admin mode (and so can't be broken). */
+    public boolean isAdmin(String terminalKey) {
+        TerminalInfo t = data().terminals.get(terminalKey);
+        return t != null && t.admin;
+    }
+
+    private static int shownQty(Listing l) {
+        return l.infinite ? MarketSnapshot.INFINITE : l.remaining;
     }
 
     private static List<Listing> sortedListings(MarketData d) {
@@ -389,6 +410,9 @@ public final class MarketService {
     }
 
     // ---------------------------------------------------------------- actions
+
+    /** Most items bought in one go (infinite listings would otherwise allow any amount). */
+    private static final int MAX_BUY = 9_999_999;
 
     public void handle(ServerPlayer player, MarketAction a) {
         switch (a.kind()) {
@@ -403,7 +427,10 @@ public final class MarketService {
         switch (a.kind()) {
             case REFRESH -> send(player, access, false, "");
             case BUY -> buy(player, access, a.item(), a.amount(), a.value());
-            case LIST -> list(player, access, a.item(), a.amount(), a.value(), a.toVehicle());
+            case LIST -> list(player, access, a.item(), a.amount(), a.value(), a.toVehicle(), false);
+            case LIST_INFINITE -> list(player, access, a.item(), a.amount(), a.value(), false, true);
+            case TOGGLE_ADMIN -> toggleAdmin(player, access);
+            case BANK -> BankCompat.open(player);
             case CANCEL -> cancel(player, access, a.value());
             case COLLECT -> collect(player, access, a.item(), a.amount(), a.toVehicle());
             case WITHDRAW -> withdraw(player, access);
@@ -414,7 +441,7 @@ public final class MarketService {
     }
 
     private void buy(ServerPlayer player, Access access, ItemStack item, int qty, long maxTotal) {
-        if (item.isEmpty() || qty <= 0) return;
+        if (item.isEmpty() || qty <= 0 || qty > MAX_BUY) return;
         MarketData d = data();
         UUID me = player.getUUID();
         String here = access.terminal().key;
@@ -425,7 +452,7 @@ public final class MarketService {
         for (Listing l : sorted) {
             if (need == 0) break;
             if (l.seller.equals(me) || !l.buyableAt(here) || !ItemStack.isSameItemSameComponents(l.item, item)) continue;
-            int take = Math.min(need, l.remaining);
+            int take = l.infinite ? need : Math.min(need, l.remaining);
             total += (long) take * l.pricePerItem;
             need -= take;
         }
@@ -437,9 +464,11 @@ public final class MarketService {
         for (Listing l : sorted) {
             if (need == 0) break;
             if (l.seller.equals(me) || !l.buyableAt(here) || !ItemStack.isSameItemSameComponents(l.item, item)) continue;
-            int take = Math.min(need, l.remaining);
-            l.remaining -= take;
+            int take = l.infinite ? need : Math.min(need, l.remaining);
+            if (!l.infinite) l.remaining -= take;
             need -= take;
+            // Infinite (server) stock: the coins leave the economy instead of paying the OP.
+            if (l.infinite) continue;
             d.collection(l.seller).earnings += (long) take * l.pricePerItem;
             ServerPlayer seller = server.getPlayerList().getPlayer(l.seller);
             if (seller != null) {
@@ -448,15 +477,19 @@ public final class MarketService {
                         + ". Collect your earnings at any terminal."));
             }
         }
-        d.listings.removeIf(l -> l.remaining <= 0);
+        d.listings.removeIf(l -> !l.infinite && l.remaining <= 0);
         Stock.addTo(d.collection(me).at(here), item, qty);
         d.setDirty();
         celebrate(here);
         broadcast(player, "Bought " + qty + " x " + item.getHoverName().getString() + ". It's waiting in your Collection here.");
     }
 
-    private void list(ServerPlayer player, Access access, ItemStack item, int qty, long price, boolean fromVehicle) {
-        if (item.isEmpty() || qty <= 0) return;
+    private void list(ServerPlayer player, Access access, ItemStack item, int qty, long price, boolean fromVehicle, boolean infinite) {
+        if (item.isEmpty() || (qty <= 0 && !infinite)) return;
+        if (infinite && !(access.terminal().admin && player.hasPermissions(2))) {
+            send(player, access, false, "Only OPs can list infinite stock, at an admin-mode terminal.");
+            return;
+        }
         if (Coins.isCoin(item)) { send(player, access, false, "Coins can't be listed."); return; }
         if (price < 1 || price > ExchangeConfig.MAX_PRICE_PER_ITEM.get()) { send(player, access, false, "Invalid price."); return; }
         MarketData d = data();
@@ -468,10 +501,22 @@ public final class MarketService {
         for (Listing l : d.listings) {
             if (!l.seller.equals(me)) continue;
             count++;
-            if (l.terminal.equals(here) && l.pricePerItem == price && ItemStack.isSameItemSameComponents(l.item, item)) existing = l;
+            if (l.terminal.equals(here) && l.pricePerItem == price && l.infinite == infinite
+                    && ItemStack.isSameItemSameComponents(l.item, item)) existing = l;
         }
         if (existing == null && count >= ExchangeConfig.MAX_LISTINGS_PER_PLAYER.get()) {
             send(player, access, false, "You have too many listings open.");
+            return;
+        }
+
+        if (infinite) {
+            // Template only: the OP keeps their items, and the listing never runs out.
+            if (existing == null) d.listings.add(new Listing(d.nextListingId(), me, player.getGameProfile().getName(), item, 1,
+                    (int) price, server.overworld().getGameTime(), here, true));
+            d.setDirty();
+            celebrate(here);
+            broadcast(player, (existing == null ? "Listed infinite " : "Already listing infinite ")
+                    + item.getHoverName().getString() + " at " + access.terminal().name + ".");
             return;
         }
 
@@ -487,7 +532,7 @@ public final class MarketService {
 
         if (existing != null) existing.remaining += taken;
         else d.listings.add(new Listing(d.nextListingId(), me, player.getGameProfile().getName(), item, taken,
-                (int) price, server.overworld().getGameTime(), here));
+                (int) price, server.overworld().getGameTime(), here, false));
         d.setDirty();
         celebrate(access.terminal().key);
         broadcast(player, "Listed " + taken + " x " + item.getHoverName().getString() + " at " + access.terminal().name + ".");
@@ -512,6 +557,11 @@ public final class MarketService {
             Listing l = it.next();
             if (l.id != id || !l.seller.equals(player.getUUID())) continue;
             it.remove();
+            if (l.infinite) {
+                d.setDirty();
+                broadcast(player, "Infinite listing removed.");
+                return;
+            }
             String where = d.terminals.containsKey(l.terminal) ? l.terminal : TerminalInfo.ANYWHERE;
             Stock.addTo(d.collection(player.getUUID()).at(where), l.item, l.remaining);
             d.setDirty();
@@ -595,9 +645,19 @@ public final class MarketService {
         ServerLevel level = levelOf(t);
         UUID claim = level == null ? null : ClaimsCompat.claimAt(level, t.pos);
         if (claim == null) return;
-        if (!Coins.pay(player, ExchangeConfig.CLAIM_WIDE_FEE.get())) { send(player, access, false, "You don't have enough coins."); return; }
+        if (!Coins.pay(player, claimWideFee(t))) { send(player, access, false, "You don't have enough coins."); return; }
         t.claimWideFor = claim;
         data().setDirty();
         send(player, access, false, "Anyone in " + p.claimOwner() + "'s claim can now use " + t.name + " from anywhere in the claim.");
+    }
+
+    private void toggleAdmin(ServerPlayer player, Access access) {
+        if (!player.hasPermissions(2)) { send(player, access, false, "Only OPs can change admin mode."); return; }
+        TerminalInfo t = access.terminal();
+        t.admin = !t.admin;
+        data().setDirty();
+        TerminalBlockEntity be = AccessPoints.byKey(t.key);
+        if (be != null) be.setAdmin(t.admin);
+        broadcast(player, t.admin ? "Admin mode on." : "Admin mode off.");
     }
 }

@@ -14,7 +14,11 @@ neoForge {
     runs {
         // Dev runs only load NeoForge + this mod. For real testing, copy the built jar
         // (build/libs) into the server's mods folder; see README.md.
-        client { client() }
+        // ./gradlew runClient -Pjoin=127.0.0.1:25580 joins that server straight away.
+        client {
+            client()
+            if (project.hasProperty('join')) programArguments.addAll('--quickPlayMultiplayer', project.property('join'))
+        }
         server { server(); programArgument '--nogui' }
     }
     mods {

@@ -30,7 +30,13 @@ public record MarketAction(Kind kind, ItemStack item, int amount, long value, bo
         /** Rename this terminal to {@code text}. */
         RENAME,
         /** Pay to make this terminal usable from anywhere in its claim. */
-        BUY_CLAIM_WIDE
+        BUY_CLAIM_WIDE,
+        /** OP at an admin-mode terminal: list {@code item} at {@code value} spurs each with infinite stock (no items taken). */
+        LIST_INFINITE,
+        /** OP: switch this terminal's admin mode on or off. */
+        TOGGLE_ADMIN,
+        /** Open the Numismatics bank (the held bank card's account, else the player's own). */
+        BANK
     }
 
     public static MarketAction simple(Kind kind) {

@@ -42,6 +42,7 @@ public final class ClientHooks {
     @SubscribeEvent
     public static void onLoggedOut(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
         accessAvailable = false;
+        bankBalance = -1;
     }
 
     private static Boolean diorama;
@@ -148,6 +149,104 @@ public final class ClientHooks {
                     if (art[row].charAt(col) == '#') g.fill(x + col, y + row, x + col + 1, y + row + 1, color);
                 }
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ bank balance tab
+
+    /** Our Numismatics bank balance in spurs, as last sent by the server (-1 = no account). */
+    private static long bankBalance = -1;
+
+    public static void onBankBalance(long balance) {
+        bankBalance = balance;
+    }
+
+    /** Where the balance tab is on this inventory screen, or null when it isn't shown. */
+    private static int[] bankTab(AbstractContainerScreen<?> screen) {
+        if (bankBalance <= 0 || !(screen instanceof InventoryScreen)) return null;
+        Minecraft mc = Minecraft.getInstance();
+        int coins = BankTab.coins(bankBalance).size();
+        int w = 5 + mc.font.width(BankTab.LABEL) + 3 + coins * 16 + 3;
+        int x = screen.getGuiLeft(), y = screen.getGuiTop() + screen.getYSize() - 4;
+        return new int[]{x, y, w, BankTab.H};
+    }
+
+    /** A tab hanging under the inventory showing the bank balance; drawn with the background so items and tooltips go on top. */
+    @SubscribeEvent
+    public static void onInventoryBackground(net.neoforged.neoforge.client.event.ContainerScreenEvent.Render.Background event) {
+        int[] r = bankTab(event.getContainerScreen());
+        if (r != null) BankTab.draw(event.getGuiGraphics(), r[0], r[1], r[2], bankBalance);
+    }
+
+    @SubscribeEvent
+    public static void onInventoryRendered(ScreenEvent.Render.Post event) {
+        if (!(event.getScreen() instanceof AbstractContainerScreen<?> screen)) return;
+        int[] r = bankTab(screen);
+        if (r == null || !inside(r, event.getMouseX(), event.getMouseY())) return;
+        event.getGuiGraphics().renderTooltip(Minecraft.getInstance().font,
+                Component.literal("Bank balance: " + bankBalance + " spurs"), event.getMouseX(), event.getMouseY());
+    }
+
+    /** Clicking the tab mustn't count as clicking outside the inventory (which throws the held item). */
+    @SubscribeEvent
+    public static void onInventoryClicked(ScreenEvent.MouseButtonPressed.Pre event) {
+        if (event.getScreen() instanceof AbstractContainerScreen<?> screen) {
+            int[] r = bankTab(screen);
+            if (r != null && inside(r, event.getMouseX(), event.getMouseY()) && event.getMouseY() >= screen.getGuiTop() + screen.getYSize()) {
+                event.setCanceled(true);
+            }
+        }
+    }
+
+    private static boolean inside(int[] r, double mx, double my) {
+        return mx >= r[0] && mx < r[0] + r[2] && my >= r[1] && my < r[1] + r[3];
+    }
+
+    private static final class BankTab {
+        static final String LABEL = "Bank";
+        static final int H = 22;
+
+        static void draw(GuiGraphics g, int x, int y, int w, long spurs) {
+            int x1 = x + w, y1 = y + H;
+            // Vanilla panel colours: black outline, white top-left bevel, grey bottom-right bevel.
+            g.fill(x + 1, y, x1 - 1, y1 - 1, 0xFF000000);
+            g.fill(x, y, x + 1, y1 - 2, 0xFF000000);
+            g.fill(x1 - 1, y, x1, y1 - 2, 0xFF000000);
+            g.fill(x + 1, y, x1 - 1, y1 - 2, 0xFFFFFFFF);
+            g.fill(x + 3, y, x1 - 1, y1 - 2, 0xFF555555);
+            g.fill(x + 3, y, x1 - 3, y1 - 4, 0xFFC6C6C6);
+            g.fill(x + 1, y1 - 2, x + 2, y1 - 1, 0xFF000000);
+            g.fill(x + 2, y1 - 4, x + 3, y1 - 2, 0xFF555555);
+            // Join the inventory: cover its bottom edge above the tab.
+            g.fill(x + 3, y, x1 - 3, y + 4, 0xFFC6C6C6);
+            Minecraft mc = Minecraft.getInstance();
+            int cx = x + 5, cy = y + 8;
+            g.drawString(mc.font, LABEL, cx, cy, 0xFF404040, false);
+            cx += mc.font.width(LABEL) + 3;
+            for (java.util.Map.Entry<dev.ithundxr.createnumismatics.content.backend.Coin, Integer> e : coins(spurs)) {
+                ItemStack icon = e.getKey().asStack(1);
+                g.pose().pushPose();
+                g.pose().translate(cx, cy - 4, 0);
+                g.pose().scale(0.75F, 0.75F, 1F);
+                g.renderItem(icon, 0, 0);
+                g.renderItemDecorations(mc.font, icon, 0, 0, compact(e.getValue()));
+                g.pose().popPose();
+                cx += 16;
+            }
+        }
+
+        static java.util.List<java.util.Map.Entry<dev.ithundxr.createnumismatics.content.backend.Coin, Integer>> coins(long spurs) {
+            java.util.List<java.util.Map.Entry<dev.ithundxr.createnumismatics.content.backend.Coin, Integer>> out = new java.util.ArrayList<>();
+            for (var e : dev.ithundxr.createnumismatics.content.backend.Coin.getCoinsFromSpurAmount((int) Math.min(Integer.MAX_VALUE, spurs))) {
+                if (e.getValue() > 0) out.add(e);
+            }
+            return out;
+        }
+
+        static String compact(long n) {
+            if (n < 1000) return String.valueOf(n);
+            if (n < 1_000_000) return (n / 100) / 10.0 + "k";
+            return (n / 100_000) / 10.0 + "M";
         }
     }
 

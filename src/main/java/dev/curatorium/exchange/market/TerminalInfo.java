@@ -19,6 +19,8 @@ public final class TerminalInfo {
     public @Nullable UUID placer;
     /** Claim that paid for claim-wide range at this terminal, or null. Active while the terminal is still in it. */
     public @Nullable UUID claimWideFor;
+    /** Admin mode (OP toggle): unbreakable, only OPs rename, free claim-wide range, OPs may list infinite stock. */
+    public boolean admin;
 
     public TerminalInfo(String dimension, BlockPos pos, String name) {
         this.dimension = dimension;
@@ -42,6 +44,7 @@ public final class TerminalInfo {
         t.putString("Name", name);
         if (placer != null) t.putUUID("Placer", placer);
         if (claimWideFor != null) t.putUUID("ClaimWideFor", claimWideFor);
+        if (admin) t.putBoolean("Admin", true);
         return t;
     }
 
@@ -51,6 +54,7 @@ public final class TerminalInfo {
         TerminalInfo info = new TerminalInfo(t.getString("Dimension"), new BlockPos(p[0], p[1], p[2]), t.getString("Name"));
         if (t.hasUUID("Placer")) info.placer = t.getUUID("Placer");
         if (t.hasUUID("ClaimWideFor")) info.claimWideFor = t.getUUID("ClaimWideFor");
+        info.admin = t.getBoolean("Admin");
         return info;
     }
 }

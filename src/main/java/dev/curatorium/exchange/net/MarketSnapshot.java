@@ -33,6 +33,14 @@ public record MarketSnapshot(
 
     /** Collection/listing location codes besides a terminal index. */
     public static final int LOST_AND_FOUND = -2;
+    /** Quantity standing for an OP's infinite-stock listing. */
+    public static final int INFINITE = Integer.MAX_VALUE;
+
+    /** Adds two quantities, sticking at {@link #INFINITE} instead of overflowing. */
+    public static int addQty(int a, int b) {
+        long sum = (long) a + b;
+        return sum >= INFINITE ? INFINITE : (int) sum;
+    }
 
     public record TerminalRef(String name, String dimension, BlockPos pos) {
         static final StreamCodec<RegistryFriendlyByteBuf, TerminalRef> CODEC = StreamCodec.composite(
@@ -47,13 +55,13 @@ public record MarketSnapshot(
     public record MarketEntry(ItemStack item, List<Tier> here, List<Remote> elsewhere) {
         public int availableHere() {
             int n = 0;
-            for (Tier t : here) n += t.quantity();
+            for (Tier t : here) n = addQty(n, t.quantity());
             return n;
         }
 
         public int availableAnywhere() {
             int n = availableHere();
-            for (Remote r : elsewhere) n += r.quantity();
+            for (Remote r : elsewhere) n = addQty(n, r.quantity());
             return n;
         }
 
@@ -113,7 +121,7 @@ public record MarketSnapshot(
 
     /** Settings of the terminal being used. */
     public record TerminalPanel(boolean canRename, String claimOwner, boolean claimWideActive, boolean canBuyClaimWide,
-                                long claimWideCost, boolean viaClaim) {
+                                long claimWideCost, boolean viaClaim, boolean adminMode, boolean op) {
         static final StreamCodec<RegistryFriendlyByteBuf, TerminalPanel> CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeBoolean(p.canRename);
@@ -122,9 +130,11 @@ public record MarketSnapshot(
                     buf.writeBoolean(p.canBuyClaimWide);
                     buf.writeVarLong(p.claimWideCost);
                     buf.writeBoolean(p.viaClaim);
+                    buf.writeBoolean(p.adminMode);
+                    buf.writeBoolean(p.op);
                 },
                 buf -> new TerminalPanel(buf.readBoolean(), buf.readUtf(), buf.readBoolean(), buf.readBoolean(), buf.readVarLong(),
-                        buf.readBoolean()));
+                        buf.readBoolean(), buf.readBoolean(), buf.readBoolean()));
     }
 
     public static final Type<MarketSnapshot> TYPE = new Type<>(CuratoriumExchange.id("snapshot"));

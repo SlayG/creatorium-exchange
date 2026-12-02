@@ -25,6 +25,11 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import dev.curatorium.exchange.ModRegistry;
+import dev.curatorium.exchange.compat.BankCompat;
+import net.minecraft.network.chat.Component;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
 
 public class TerminalBlock extends BaseEntityBlock {
     public static final MapCodec<TerminalBlock> CODEC = simpleCodec(TerminalBlock::new);
@@ -61,6 +66,30 @@ public class TerminalBlock extends BaseEntityBlock {
     public @Nullable <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state, BlockEntityType<T> type) {
         // Only the client animates; the server just tracks who's using the terminal.
         return level.isClientSide ? createTickerHelper(type, ModRegistry.TERMINAL_BE.get(), TerminalBlockEntity::clientTick) : null;
+    }
+
+    /** Admin-mode terminals can't be mined (the server also refuses the break, creative included). */
+    @Override
+    protected float getDestroyProgress(BlockState state, Player player, BlockGetter level, BlockPos pos) {
+        if (level.getBlockEntity(pos) instanceof TerminalBlockEntity be && be.isAdmin()) return 0;
+        return super.getDestroyProgress(state, player, level, pos);
+    }
+
+    public static void registerEvents(IEventBus bus) {
+        bus.addListener(BlockEvent.BreakEvent.class, e -> {
+            if (!e.getState().is(ModRegistry.TERMINAL.get()) || !(e.getLevel() instanceof ServerLevel sl)) return;
+            if (!MarketService.get(sl.getServer()).isAdmin(TerminalInfo.keyOf(sl, e.getPos()))) return;
+            e.setCanceled(true);
+            e.getPlayer().displayClientMessage(Component.literal("This Exchange is in admin mode and can't be broken."), true);
+        });
+        // Shift + right-click with a bank card binds it to you, like using the card on its own.
+        bus.addListener(PlayerInteractEvent.RightClickBlock.class, e -> {
+            if (!e.getEntity().isSecondaryUseActive() || !BankCompat.isBankCard(e.getItemStack())) return;
+            if (!e.getLevel().getBlockState(e.getPos()).is(ModRegistry.TERMINAL.get())) return;
+            if (!e.getLevel().isClientSide) BankCompat.bindCard(e.getEntity(), e.getItemStack());
+            e.setCanceled(true);
+            e.setCancellationResult(InteractionResult.sidedSuccess(e.getLevel().isClientSide));
+        });
     }
 
     @Override

@@ -21,5 +21,6 @@
   "creatorium_exchange.ponder.cargo_link.header": "Loading Vehicles with Cargo Links",
   "creatorium_exchange.ponder.cargo_link.text_1": "Freight usually travels in a vehicle's own storage",
   "creatorium_exchange.ponder.cargo_link.text_2": "Place a Cargo Link on the vehicle, touching its chests or vaults",
-  "creatorium_exchange.ponder.cargo_link.text_3": "Within 20 blocks of it, the link's owner can list items straight from that storage, and send purchases into it"
+  "creatorium_exchange.ponder.cargo_link.text_3": "Within 20 blocks of it, the link's owner can list items straight from that storage, and send purchases into it",
+  "screen.creatorium_exchange.tab.bank": "Bank"
 }

@@ -24,6 +24,7 @@ public final class CuratoriumExchange {
         modBus.addListener(ExchangeNetwork::register);
         modBus.addListener(CuratoriumExchange::addToCreativeTabs);
         MarketService.registerEvents(NeoForge.EVENT_BUS);
+        dev.curatorium.exchange.block.TerminalBlock.registerEvents(NeoForge.EVENT_BUS);
     }
 
     private static void addToCreativeTabs(BuildCreativeModeTabContentsEvent event) {
