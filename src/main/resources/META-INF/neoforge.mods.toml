@@ -4,7 +4,7 @@ license="All Rights Reserved"
 
 [[mods]]
 modId="creatorium_exchange"
-version="0.7.1"
+version="0.7.2"
 displayName="Creatorium Exchange"
 authors="Creatorium"
 description='''
@@ -12,6 +12,9 @@ Centralised item exchange for Creatorium. Players list items at Exchange Termina
 from the cheapest listings, paying in Create: Numismatics coins. Cargo Links let a vehicle's
 inventory be loaded and unloaded from nearby terminals.
 '''
+
+[[mixins]]
+config="creatorium_exchange.mixins.json"
 
 [[dependencies.creatorium_exchange]]
 modId="neoforge"

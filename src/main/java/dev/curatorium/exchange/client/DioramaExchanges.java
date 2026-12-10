@@ -15,13 +15,20 @@ import java.util.UUID;
  * <ul>
  *   <li>Every Exchange Terminal is a waypoint in an "Exchanges" folder, kept in sync with the
  *       server: added, renamed and removed automatically. Players can hide the folder.</li>
- *   <li>"Waypoint" buttons in the exchange screen add a temporary waypoint to a terminal.</li>
+ *   <li>In the world, those waypoints only show within {@link #WORLD_RANGE} blocks of the
+ *       terminal (see WaypointStoreMixin); the world map and minimap still show all of them.</li>
+ *   <li>"Waypoint" buttons in the exchange screen add a temporary waypoint to a terminal, which
+ *       shows in the world at any distance.</li>
  * </ul>
  * Diorama has no public API, so this uses its waypoint store directly; if a Diorama update
  * changes it, the integration logs a warning and switches off instead of crashing.
  */
-final class DioramaExchanges {
+public final class DioramaExchanges {
+    /** How close (in blocks) you must be to an exchange to see its waypoint in the world. */
+    public static final double WORLD_RANGE = 150;
     private static final String FOLDER = "Exchanges";
+    /** Ids of the waypoints this class keeps in sync with the server's terminals. */
+    private static final Set<UUID> synced = new HashSet<>();
     private static final int GOLD = 0xE2B64A;
     private static boolean broken;
     private static List<MarketSnapshot.TerminalRef> pending;
@@ -69,10 +76,19 @@ final class DioramaExchanges {
                 }
             }
             if (changed) store.changed();
+            synced.clear();
+            synced.addAll(wanted);
             pending = null;
         } catch (Throwable t) {
             fail(t);
         }
+    }
+
+    /** Whether a Diorama waypoint is one of the synced terminal waypoints (not a temporary one). */
+    public static boolean isExchange(Waypoint w) {
+        if (w == null || w.kind == Waypoint.Kind.TEMPORARY) return false;
+        if (w.id != null && synced.contains(w.id)) return true;
+        return "$".equals(w.initials) && WaypointStore.customKey(FOLDER).equals(w.folder);
     }
 
     /** Adds a temporary waypoint pointing at a terminal. Returns false if Diorama couldn't take it. */

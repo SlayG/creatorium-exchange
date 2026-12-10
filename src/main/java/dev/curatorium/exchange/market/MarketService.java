@@ -10,6 +10,7 @@ import dev.curatorium.exchange.net.MarketAction;
 import dev.curatorium.exchange.net.MarketSnapshot;
 import dev.curatorium.exchange.net.AccessStatus;
 import dev.curatorium.exchange.net.TerminalsSync;
+import dev.curatorium.exchange.compat.DioramaWebMarkers;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -45,6 +46,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  */
 public final class MarketService {
     private static MarketService instance;
+    private static final boolean DIORAMA = net.neoforged.fml.ModList.get().isLoaded("diorama");
 
     private final MinecraftServer server;
     /** Players with the screen open -> the terminal they're using. */
@@ -64,7 +66,12 @@ public final class MarketService {
     }
 
     public static void registerEvents(IEventBus bus) {
-        bus.addListener(ServerStoppedEvent.class, e -> { instance = null; AccessPoints.clear(); BankCompat.clear(); });
+        bus.addListener(ServerStoppedEvent.class, e -> {
+            instance = null;
+            AccessPoints.clear();
+            BankCompat.clear();
+            if (DIORAMA) DioramaWebMarkers.clear();
+        });
         bus.addListener(PlayerEvent.PlayerLoggedOutEvent.class, e -> {
             BankCompat.forget(e.getEntity().getUUID());
             if (instance != null) {
@@ -78,6 +85,11 @@ public final class MarketService {
             if (e.getServer().getTickCount() % 10 == 0) {
                 get(e.getServer()).syncAccess();
                 BankCompat.syncBalances(e.getServer());
+            }
+            // Every 30 s, keep Diorama's web map markers in step (it may start after us, or restart).
+            if (DIORAMA && e.getServer().getTickCount() % 600 == 0) {
+                MarketService s = get(e.getServer());
+                DioramaWebMarkers.sync(s.terminalRefs());
             }
         });
         bus.addListener(PlayerEvent.PlayerLoggedInEvent.class, e -> {
@@ -160,7 +172,9 @@ public final class MarketService {
     }
 
     private void syncTerminals() {
-        PacketDistributor.sendToAllPlayers(new TerminalsSync(terminalRefs()));
+        List<MarketSnapshot.TerminalRef> refs = terminalRefs();
+        PacketDistributor.sendToAllPlayers(new TerminalsSync(refs));
+        if (DIORAMA) DioramaWebMarkers.sync(refs);
     }
 
     void syncTerminalsTo(ServerPlayer player) {
