@@ -37,6 +37,8 @@ public class MarketScreen extends Screen {
     private MarketSnapshot data;
     private int tab = TAB_MARKET;
     private boolean sellFromVehicle;
+    /** Collection tab: Take / Take all deliver into the linked vehicle instead of the inventory. */
+    private boolean collectToVehicle;
     /** Sell tab, OPs at an admin-mode terminal: list with infinite stock. */
     private boolean sellInfinite;
     private int scroll;
@@ -50,7 +52,9 @@ public class MarketScreen extends Screen {
     private int left, top;
     private EditBox search, qty, price, nameBox;
     private final List<Button> tabButtons = new ArrayList<>();
-    private Button primary, secondary, tertiary, quaternary, sourceToggle, infiniteToggle, withdraw;
+    private Button primary, tertiary, sourceToggle, infiniteToggle, withdraw, deliverToggle;
+    /** Compact waypoint buttons (market tab) get a compass drawn on them. */
+    private final List<Button> compassButtons = new ArrayList<>();
 
     record Cell(ItemStack item, int count, Object ref, boolean away) {}
 
@@ -65,7 +69,7 @@ public class MarketScreen extends Screen {
         this.data = snapshot;
         if (terminalChanged) nameText = snapshot.hereRef().name();
         if (!snapshot.message().isEmpty()) setStatus(snapshot.message());
-        if (!snapshot.vehicleLinked()) sellFromVehicle = false;
+        if (!snapshot.vehicleLinked()) { sellFromVehicle = false; collectToVehicle = false; }
         if (!canListInfinite()) sellInfinite = false;
         clampScroll();
         // Rebuilding the widgets drops keyboard focus; keep typing where the player was.
@@ -109,18 +113,31 @@ public class MarketScreen extends Screen {
         left = (width - W) / 2;
         top = (height - H) / 2;
         tabButtons.clear();
+        // Tabs are sized to their labels (a button shows width - 4 px of text) and share out the spare room,
+        // so no label is clipped, in any language.
+        Component[] labels = new Component[TAB_KEYS.length];
+        int textTotal = 0;
+        for (int i = 0; i < TAB_KEYS.length; i++) {
+            labels[i] = Component.translatable("screen.creatorium_exchange.tab." + TAB_KEYS[i]);
+            textTotal += font.width(labels[i]) + 6;
+        }
+        int rowW = W - 10, gap = 1, spare = Math.max(0, rowW - gap * (TAB_KEYS.length - 1) - textTotal);
+        int tx = left + 5;
         for (int i = 0; i < TAB_KEYS.length; i++) {
             final int t = i;
-            Button b = Button.builder(Component.translatable("screen.creatorium_exchange.tab." + TAB_KEYS[i]),
+            int bw = font.width(labels[i]) + 6 + spare / TAB_KEYS.length + (i < spare % TAB_KEYS.length ? 1 : 0);
+            Button b = Button.builder(labels[i],
                             x -> { if (t == TAB_BANK) send(MarketAction.simple(MarketAction.Kind.BANK)); else switchTab(t); })
-                    .bounds(left + 5 + i * 45, top + 4, 44, 18).build();
+                    .bounds(tx, top + 4, bw, 18).build();
+            tx += bw + gap;
             if (t == TAB_BANK) b.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
                     "Open your bank account (or the account of the bank card you're holding)")));
             tabButtons.add(addRenderableWidget(b));
         }
 
         int px = left + 178;
-        primary = secondary = tertiary = quaternary = sourceToggle = infiniteToggle = withdraw = null;
+        primary = tertiary = sourceToggle = infiniteToggle = withdraw = deliverToggle = null;
+        compassButtons.clear();
         if (tab != TAB_TERMINAL) {
             search = new EditBox(font, left + 8, top + 26, 162, 12, Component.literal("Search"));
             search.setHint(Component.literal("Search...").withStyle(ChatFormatting.DARK_GRAY));
@@ -157,16 +174,17 @@ public class MarketScreen extends Screen {
                     infiniteToggle.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
                             "Admin: list with infinite stock (your items aren't taken)")));
                 }
-                if (!sellInfinite) {
+                // Quantity and price only once something is picked (until then the panel shows hints).
+                if (sel != null && !sellInfinite) {
                     addRenderableWidget(qty);
                     addRenderableWidget(Button.builder(Component.literal("Max"), b -> setQty(maxQty())).bounds(px + 42, top + 100, 26, 14).build());
                 }
-                addRenderableWidget(price);
-                primary = addRenderableWidget(Button.builder(Component.literal("List here"), b -> list()).bounds(px, top + 162, 96, 18).build());
+                if (sel != null) addRenderableWidget(price);
+                primary = addRenderableWidget(Button.builder(Component.literal("List here"), b -> list()).bounds(px, top + 170, 96, 18).build());
             }
             case TAB_LISTINGS -> primary = addRenderableWidget(Button.builder(Component.literal("Cancel listing"),
                     b -> send(MarketAction.of(MarketAction.Kind.CANCEL, ItemStack.EMPTY, 0, selectedListing, false)))
-                    .bounds(px, top + 112, 96, 18).build());
+                    .bounds(px, top + 132, 96, 18).build());
             case TAB_COLLECTION -> initCollection(px, sel);
             case TAB_TERMINAL -> initTerminal();
             default -> {}
@@ -184,26 +202,33 @@ public class MarketScreen extends Screen {
         } else if (e != null) {
             for (int i = 0; i < Math.min(3, e.elsewhere().size()); i++) {
                 MarketSnapshot.TerminalRef t = terminal(e.elsewhere().get(i).terminal());
-                if (t != null) addWaypointButton(t, px + 50, top + 82 + i * 26);
+                if (t != null) addCompassButton(t, px + 82, top + 88 + i * 26);
             }
         }
     }
 
     private void initCollection(int px, Cell sel) {
         MarketSnapshot.CollectionEntry ce = sel == null ? null : (MarketSnapshot.CollectionEntry) sel.ref();
-        if (ce == null || collectableHere(ce)) {
+        if (ce != null && collectableHere(ce)) {
             addRenderableWidget(qty);
             addRenderableWidget(Button.builder(Component.literal("Max"), b -> setQty(maxQty())).bounds(px + 42, top + 100, 26, 14).build());
-            primary = addRenderableWidget(Button.builder(Component.literal("Take"), b -> collect(false, false)).bounds(px, top + 118, 47, 16).build());
-            secondary = addRenderableWidget(Button.builder(Component.literal("To vehicle"), b -> collect(true, false)).bounds(px + 49, top + 118, 47, 16).build());
-        } else {
+        } else if (ce != null) {
             MarketSnapshot.TerminalRef t = terminal(ce.terminal());
             if (t != null) addWaypointButton(t, px, top + 100);
         }
-        tertiary = addRenderableWidget(Button.builder(Component.literal("Take all"), b -> collect(false, true)).bounds(px, top + 136, 47, 16).build());
-        quaternary = addRenderableWidget(Button.builder(Component.literal("All to veh."), b -> collect(true, true)).bounds(px + 49, top + 136, 47, 16).build());
+        // Where Take / Take all deliver: the inventory, or the linked vehicle's storage.
+        deliverToggle = addRenderableWidget(Button.builder(Component.empty(), b -> {
+            collectToVehicle = !collectToVehicle && data.vehicleLinked();
+            rebuildWidgets();
+        }).bounds(px, top + 117, 96, 14).tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
+                "Where collected items go. Vehicle: the storage of the vehicle your Cargo Link is on."))).build());
+        if (ce == null || collectableHere(ce)) {
+            primary = addRenderableWidget(Button.builder(Component.literal("Take"), b -> collect(collectToVehicle, false)).bounds(px, top + 133, 47, 16).build());
+        }
+        tertiary = addRenderableWidget(Button.builder(Component.literal("Take all"), b -> collect(collectToVehicle, true)).bounds(px + 49, top + 133, 47, 16)
+                .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal("Everything waiting at this terminal"))).build());
         withdraw = addRenderableWidget(Button.builder(Component.literal("Withdraw"), b -> send(MarketAction.simple(MarketAction.Kind.WITHDRAW)))
-                .bounds(px + 50, top + 168, 46, 16).build());
+                .bounds(px + 46, top + 153, 50, 14).build());
     }
 
     private void initTerminal() {
@@ -239,10 +264,18 @@ public class MarketScreen extends Screen {
     }
 
     private void addWaypointButton(MarketSnapshot.TerminalRef t, int x, int y) {
-        addRenderableWidget(Button.builder(Component.literal("Waypoint"), b -> {
-            if (ClientHooks.addWaypoint(t)) setStatus("Waypoint added to " + t.name() + ".");
-            else setStatus(t.name() + " is at " + t.pos().getX() + ", " + t.pos().getY() + ", " + t.pos().getZ() + ".");
-        }).bounds(x, y, 46, 14).build());
+        addRenderableWidget(Button.builder(Component.literal("Waypoint"), b -> waypoint(t)).bounds(x, y, 50, 14).build());
+    }
+
+    /** A 14x14 waypoint button with a compass on it, for tight spots; the tooltip says where it points. */
+    private void addCompassButton(MarketSnapshot.TerminalRef t, int x, int y) {
+        compassButtons.add(addRenderableWidget(Button.builder(Component.empty(), b -> waypoint(t)).bounds(x, y, 14, 14)
+                .tooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal("Add a waypoint to " + t.name()))).build()));
+    }
+
+    private void waypoint(MarketSnapshot.TerminalRef t) {
+        if (ClientHooks.addWaypoint(t)) setStatus("Waypoint added to " + t.name() + ".");
+        else setStatus(t.name() + " is at " + t.pos().getX() + ", " + t.pos().getY() + ", " + t.pos().getZ() + ".");
     }
 
     private void switchTab(int t) {
@@ -286,10 +319,12 @@ public class MarketScreen extends Screen {
             case TAB_COLLECTION -> {
                 boolean has = sel != null && q > 0;
                 boolean anyHere = data.collection().stream().anyMatch(this::collectableHere);
+                if (deliverToggle != null) {
+                    deliverToggle.setMessage(Component.literal(collectToVehicle ? "To: Vehicle" : "To: Inventory"));
+                    deliverToggle.active = data.vehicleLinked() || collectToVehicle;
+                }
                 if (primary != null) primary.active = has;
-                if (secondary != null) secondary.active = has && data.vehicleLinked();
                 if (tertiary != null) tertiary.active = anyHere;
-                if (quaternary != null) quaternary.active = anyHere && data.vehicleLinked();
                 if (withdraw != null) withdraw.active = data.earnings() > 0;
             }
             case TAB_TERMINAL -> { if (primary != null) primary.active = data.wallet() >= data.panel().claimWideCost(); }
@@ -477,18 +512,43 @@ public class MarketScreen extends Screen {
             renderDetails(g, selectedCell());
         }
 
+        for (Button b : compassButtons) {
+            g.pose().pushPose();
+            g.pose().translate(b.getX() + 1, b.getY() + 1, 0);
+            g.pose().scale(0.75F, 0.75F, 1F);
+            g.renderItem(new ItemStack(net.minecraft.world.item.Items.COMPASS), 0, 0);
+            g.pose().popPose();
+        }
+
         // Footer: wallet, where you are, status line.
         g.drawString(font, "Wallet:", left + 8, top + H - 20, DIM, false);
-        renderPrice(g, left + 46, top + H - 24, data.wallet());
+        renderPrice(g, left + 46, top + H - 24, data.wallet(), 84);
+        Component tip = null;
         if (tab != TAB_TERMINAL) {
-            String at = font.plainSubstrByWidth("At: " + data.hereRef().name(), 90);
-            g.drawString(font, at, left + 172 - font.width(at), top + H - 20, data.panel().viaClaim() ? GOOD : DIM, false);
+            // Right-aligned to the grid, in whatever room the wallet leaves; the full name shows on hover.
+            int room = left + 172 - (left + 46 + priceWidth(data.wallet(), 84) + 6);
+            String full = "At: " + data.hereRef().name(), at = fit(full, room);
+            int ax = left + 172 - font.width(at), ay = top + H - 20;
+            g.drawString(font, at, ax, ay, data.panel().viaClaim() ? GOOD : DIM, false);
+            if (!at.equals(full) && mx >= ax && mx < left + 172 && my >= ay - 2 && my < ay + 10) tip = Component.literal(full);
+            // The selected item's name may be cut short: its icon and name show the item tooltip.
+            Cell sel = selectedCell();
+            if (sel != null && hovered == null && mx >= left + 178 && mx < left + 274 && my >= top + 44 && my < top + 62) hovered = sel;
         }
         if (!status.isEmpty() && System.currentTimeMillis() < statusUntil) {
-            g.drawString(font, font.plainSubstrByWidth(status, W - 12), left + 8, top + H - 34, GOLD, false);
+            if (tab == TAB_TERMINAL) {
+                g.drawString(font, fit(status, W - 20), left + 10, top + 161, GOLD, false);
+            } else {
+                // Under the grid, clear of the detail panel: up to two lines.
+                int cut = firstLineLength(status, 162);
+                g.drawString(font, status.substring(0, cut).trim(), left + 8, top + 153, GOLD, false);
+                String rest = status.substring(cut).trim();
+                if (!rest.isEmpty()) g.drawString(font, fit(rest, 162), left + 8, top + 162, GOLD, false);
+            }
         }
 
         if (hovered != null) g.renderTooltip(font, hovered.item(), mx, my);
+        else if (tip != null) g.renderTooltip(font, tip, mx, my);
     }
 
     private Cell renderGrid(GuiGraphics g, int mx, int my) {
@@ -560,8 +620,15 @@ public class MarketScreen extends Screen {
             return;
         }
         g.renderItem(sel.item(), px, y);
-        List<net.minecraft.util.FormattedCharSequence> name = font.split(sel.item().getHoverName(), 76);
-        for (int i = 0; i < Math.min(2, name.size()); i++) g.drawString(font, name.get(i), px + 19, y + i * 9 + (name.size() == 1 ? 4 : 0), TEXT, false);
+        // The item's name on up to two lines next to its icon, ending in "..." if it's longer.
+        String full = sel.item().getHoverName().getString();
+        int cut = firstLineLength(full, 76);
+        String line1 = full.substring(0, cut).trim(), line2 = full.substring(cut).trim();
+        if (line2.isEmpty()) g.drawString(font, line1, px + 19, y + 4, TEXT, false);
+        else {
+            g.drawString(font, line1, px + 19, y, TEXT, false);
+            g.drawString(font, fit(line2, 76), px + 19, y + 9, TEXT, false);
+        }
         y += 22;
 
         switch (tab) {
@@ -570,30 +637,30 @@ public class MarketScreen extends Screen {
                 if (e.availableHere() > 0) {
                     g.drawString(font, "Here: " + qtyString(e.availableHere()), px, y, TEXT, false);
                     g.drawString(font, "From", px, y + 14, DIM, false);
-                    renderPrice(g, px + 24, y + 10, e.here().get(0).price());
+                    renderPrice(g, px + 27, y + 10, e.here().get(0).price(), 69);
                     g.drawString(font, "Quantity", px, top + 90, DIM, false);
                     long cost = e.costHere(parse(qtyText));
                     g.drawString(font, "Total", px, top + 125, DIM, false);
-                    if (cost >= 0) renderPrice(g, px + 28, top + 121, cost);
-                    else g.drawString(font, "not enough here", px + 28, top + 125, BAD, false);
+                    if (cost >= 0) renderPrice(g, px + 28, top + 121, cost, 68);
+                    else g.drawString(font, "too few here", px + 28, top + 125, BAD, false);
                     if (cost > data.wallet()) g.drawString(font, "Can't afford", px, top + 138, BAD, false);
                     if (!e.elsewhere().isEmpty()) {
                         int away = 0;
                         for (MarketSnapshot.Remote r : e.elsewhere()) away = MarketSnapshot.addQty(away, r.quantity());
-                        g.drawString(font, "+" + qtyString(away) + " at other terminals", px, top + 172, DIM, false);
+                        g.drawString(font, fit("+" + qtyString(away) + " elsewhere", 96), px, top + 172, DIM, false);
                     }
                 } else {
                     g.drawString(font, "Not stocked here.", px, y, BAD, false);
                     g.drawString(font, "Available at:", px, y + 11, DIM, false);
                     for (int i = 0; i < Math.min(3, e.elsewhere().size()); i++) {
                         MarketSnapshot.Remote r = e.elsewhere().get(i);
-                        int ry = top + 70 + i * 26;
-                        g.drawString(font, font.plainSubstrByWidth(placeName(r.terminal()), 94), px, ry, GOLD, false);
+                        int ry = top + 91 + i * 26; // below the "Available at:" heading
+                        g.drawString(font, fit(placeName(r.terminal()), 80), px, ry, GOLD, false); // the compass button sits after it
                         String from = qtyString(r.quantity()) + " from";
                         g.drawString(font, from, px, ry + 15, DIM, false);
-                        renderPrice(g, px + 2 + font.width(from), ry + 11, r.price());
+                        renderPrice(g, px + 3 + font.width(from), ry + 11, r.price(), 93 - font.width(from));
                     }
-                    if (e.elsewhere().size() > 3) g.drawString(font, "+" + (e.elsewhere().size() - 3) + " more", px, top + 150, DIM, false);
+                    if (e.elsewhere().size() > 3) g.drawString(font, "+" + (e.elsewhere().size() - 3) + " more", px, top + 172, DIM, false);
                 }
             }
             case TAB_SELL -> {
@@ -602,10 +669,11 @@ public class MarketScreen extends Screen {
                 g.drawString(font, "Price each (spurs)", px, top + 118, DIM, false);
                 long p = parse(priceText);
                 if (p > 0) {
-                    renderPrice(g, px, top + 143, p);
+                    renderPrice(g, px, top + 143, p, 96);
                     if (!sellInfinite) {
                         long total = p * Math.max(0, parse(qtyText));
-                        g.drawString(font, "= " + total, px + priceWidth(p) + 1, top + 147, DIM, false);
+                        g.drawString(font, "Total", px, top + 160, DIM, false);
+                        renderPrice(g, px + 28, top + 156, total, 68);
                     }
                 }
             }
@@ -613,10 +681,18 @@ public class MarketScreen extends Screen {
                 MarketSnapshot.MyListing l = (MarketSnapshot.MyListing) sel.ref();
                 g.drawString(font, "Remaining: " + qtyString(l.remaining()), px, y, TEXT, false);
                 g.drawString(font, "Each", px, y + 14, DIM, false);
-                renderPrice(g, px + 24, y + 10, l.price());
-                String at = l.terminal() == MarketSnapshot.LOST_AND_FOUND ? "Any terminal (old listing)" : placeName(l.terminal());
+                renderPrice(g, px + 27, y + 10, l.price(), 69);
                 g.drawString(font, "At:", px, y + 30, DIM, false);
-                g.drawString(font, font.plainSubstrByWidth(at, 94), px, y + 40, GOLD, false);
+                if (l.terminal() == MarketSnapshot.LOST_AND_FOUND) {
+                    g.drawString(font, "Any terminal", px, y + 40, GOLD, false);
+                    g.drawString(font, "(old listing)", px, y + 49, DIM, false);
+                } else {
+                    // Long names get a second line.
+                    String at = placeName(l.terminal());
+                    int atCut = firstLineLength(at, 96);
+                    g.drawString(font, at.substring(0, atCut).trim(), px, y + 40, GOLD, false);
+                    if (atCut < at.length()) g.drawString(font, fit(at.substring(atCut).trim(), 96), px, y + 49, GOLD, false);
+                }
             }
             case TAB_COLLECTION -> {
                 MarketSnapshot.CollectionEntry ce = (MarketSnapshot.CollectionEntry) sel.ref();
@@ -626,7 +702,7 @@ public class MarketScreen extends Screen {
                     g.drawString(font, "Quantity", px, top + 90, DIM, false);
                 } else {
                     g.drawString(font, "Waiting at:", px, y + 11, DIM, false);
-                    g.drawString(font, font.plainSubstrByWidth(placeName(ce.terminal()), 94), px, y + 22, GOLD, false);
+                    g.drawString(font, fit(placeName(ce.terminal()), 96), px, y + 22, GOLD, false);
                 }
                 renderEarnings(g, px);
             }
@@ -661,7 +737,7 @@ public class MarketScreen extends Screen {
                 g.drawString(font, "Free", left + 148, top + 145, GOOD, false);
             } else if (p.canBuyClaimWide()) {
                 g.drawString(font, "Fee:", left + 148, top + 145, DIM, false);
-                renderPrice(g, left + 172, top + 141, p.claimWideCost());
+                renderPrice(g, left + 172, top + 141, p.claimWideCost(), W - 182);
             } else {
                 g.drawString(font, "Only the claim's owner or a manager can buy it.", x, top + 140, DIM, false);
             }
@@ -669,18 +745,36 @@ public class MarketScreen extends Screen {
     }
 
     private void renderEarnings(GuiGraphics g, int px) {
-        g.drawString(font, "Earnings", px, top + 158, DIM, false);
-        if (data.earnings() > 0) renderPrice(g, px, top + 168, data.earnings());
+        g.drawString(font, "Earnings", px, top + 156, DIM, false); // the Withdraw button is beside it
+        if (data.earnings() > 0) renderPrice(g, px, top + 168, data.earnings(), 96);
         else g.drawString(font, "none", px, top + 172, DIM, false);
     }
 
-    /** Draws an amount of spurs as Numismatics coin icons with counts, largest coin first. */
-    private void renderPrice(GuiGraphics g, int x, int y, long spurs) {
+    /** s cut to maxWidth pixels, ending in "..." if it had to be cut. */
+    private String fit(String s, int maxWidth) {
+        if (maxWidth <= 0) return "";
+        if (font.width(s) <= maxWidth) return s;
+        return font.plainSubstrByWidth(s, Math.max(0, maxWidth - font.width("..."))).stripTrailing() + "...";
+    }
+
+    /** How many characters of s fit on the first line of a word-wrapped block maxWidth pixels wide. */
+    private int firstLineLength(String s, int maxWidth) {
+        List<net.minecraft.network.chat.FormattedText> lines = font.getSplitter().splitLines(s, maxWidth, net.minecraft.network.chat.Style.EMPTY);
+        return lines.isEmpty() ? s.length() : Math.min(s.length(), lines.get(0).getString().length());
+    }
+
+    /**
+     * Draws an amount of spurs as Numismatics coin icons with counts, largest coin first, within maxWidth pixels:
+     * the icons (12 px) are 14 px apart, closer together when there are many coin types.
+     */
+    private void renderPrice(GuiGraphics g, int x, int y, long spurs, int maxWidth) {
         if (spurs <= 0) {
             g.drawString(font, "0", x, y + 4, TEXT, false);
             return;
         }
-        for (Map.Entry<Coin, Integer> e : coins(spurs)) {
+        List<Map.Entry<Coin, Integer>> list = coins(spurs);
+        int step = coinStep(list.size(), maxWidth);
+        for (Map.Entry<Coin, Integer> e : list) {
             ItemStack icon = e.getKey().asStack(1);
             g.pose().pushPose();
             g.pose().translate(x, y, 0);
@@ -688,12 +782,18 @@ public class MarketScreen extends Screen {
             g.renderItem(icon, 0, 0);
             g.renderItemDecorations(font, icon, 0, 0, compact(e.getValue()));
             g.pose().popPose();
-            x += 14;
+            x += step;
         }
     }
 
-    private int priceWidth(long spurs) {
-        return spurs <= 0 ? 6 : coins(spurs).size() * 14;
+    private static int coinStep(int n, int maxWidth) {
+        return n <= 1 ? 14 : Math.max(10, Math.min(14, (maxWidth - 13) / (n - 1)));
+    }
+
+    private int priceWidth(long spurs, int maxWidth) {
+        if (spurs <= 0) return 6;
+        int n = coins(spurs).size();
+        return (n - 1) * coinStep(n, maxWidth) + 13;
     }
 
     private static List<Map.Entry<Coin, Integer>> coins(long spurs) {
