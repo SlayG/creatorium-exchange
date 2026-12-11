@@ -30,6 +30,11 @@ public final class ClaimsCompat {
         return isLoaded() && Inner.canManageAt(player, level, pos);
     }
 
+    /** The player Creatorium Claims credits with assembling this ship, or null if unknown / Claims isn't installed. */
+    public static @Nullable UUID shipOwner(ServerLevel level, UUID ship) {
+        return isLoaded() ? Inner.shipOwner(level, ship) : null;
+    }
+
     /** Only touched when Creatorium Claims is present. */
     private static final class Inner {
         private static dev.curatorium.claims.data.Claim claim(ServerLevel level, BlockPos pos) {
@@ -44,6 +49,11 @@ public final class ClaimsCompat {
         static String ownerNameAt(ServerLevel level, BlockPos pos) {
             var c = claim(level, pos);
             return c == null ? null : c.ownerName;
+        }
+
+        static UUID shipOwner(ServerLevel level, UUID ship) {
+            var o = dev.curatorium.claims.ClaimManager.get(level.getServer()).shipOwner(ship);
+            return o == null ? null : o.player();
         }
 
         static boolean canManageAt(ServerPlayer player, ServerLevel level, BlockPos pos) {

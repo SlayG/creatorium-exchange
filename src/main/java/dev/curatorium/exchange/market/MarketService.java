@@ -384,7 +384,8 @@ public final class MarketService {
             if (!Coins.isCoin(s)) Stock.addTo(inventory, s, s.getCount());
         }
         CargoLinkBlockEntity link = AccessPoints.nearestOwnedCargoLink(player);
-        List<Stock> vehicle = link == null ? List.of() : link.contents();
+        // Collecting into any link of yours is fine; selling out of a ship's storage is for its owner only.
+        List<Stock> vehicle = link == null || !AccessPoints.maySellFrom(player, link) ? List.of() : link.contents();
 
         return new MarketSnapshot(open, index.get(here), refs, market, mine, collection, earnings, Coins.wallet(player),
                 inventory, link != null, vehicle, ExchangeConfig.MAX_PRICE_PER_ITEM.get(), panel(player, access), message);
@@ -538,6 +539,7 @@ public final class MarketService {
         if (fromVehicle) {
             CargoLinkBlockEntity link = AccessPoints.nearestOwnedCargoLink(player);
             if (link == null) { send(player, access, false, "No Cargo Link of yours in range."); return; }
+            if (!AccessPoints.maySellFrom(player, link)) { send(player, access, false, "Only the player who assembled this ship can sell its cargo."); return; }
             taken = link.extract(item, qty);
         } else {
             taken = takeFromInventory(player.getInventory(), item, qty);

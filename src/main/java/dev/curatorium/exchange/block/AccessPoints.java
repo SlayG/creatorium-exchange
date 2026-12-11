@@ -83,5 +83,19 @@ public final class AccessPoints {
         return best;
     }
 
+    /**
+     * Whether {@code player} may take items out of this link's storage to sell. On a ship, only the
+     * player who assembled it (as recorded by Creatorium Claims) may: owning the link itself isn't
+     * enough, or anyone could fit a link to someone else's ship. Ships with no recorded owner are
+     * off limits. Links on the ground, or a server without Claims, only need the link to be theirs.
+     */
+    public static boolean maySellFrom(ServerPlayer player, CargoLinkBlockEntity link) {
+        if (!player.getUUID().equals(link.getOwner())) return false;
+        if (!dev.curatorium.exchange.compat.ClaimsCompat.isLoaded()) return true;
+        java.util.UUID ship = SableCompat.shipAt(link.getLevel(), link.getBlockPos());
+        if (ship == null) return true;
+        return player.getUUID().equals(dev.curatorium.exchange.compat.ClaimsCompat.shipOwner((net.minecraft.server.level.ServerLevel) link.getLevel(), ship));
+    }
+
     private AccessPoints() {}
 }
